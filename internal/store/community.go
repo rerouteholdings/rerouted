@@ -266,6 +266,11 @@ type Communities interface {
 	// Register lets a device receive a group's traffic from now on.
 	Register(ctx context.Context, name string, group []byte, id string, dev []byte) error
 	Unregister(ctx context.Context, group []byte, id string, dev []byte) error
+	// WithdrawReplacement takes back a re-created group no one joined (SPEC §16.5): one that
+	// replaces another, isn't replaced itself, has had no commit, and has only id's device dev
+	// registered. It deletes the group, and the group it replaced is current again, the
+	// community's members group too if it was that. False, with nothing changed, otherwise.
+	WithdrawReplacement(ctx context.Context, group []byte, id string, dev []byte) (bool, error)
 	// UnregisterIdentity stops delivering group to an identity's devices.
 	UnregisterIdentity(ctx context.Context, group []byte, id string) error
 	Registered(ctx context.Context, group []byte, id string, dev []byte) (bool, error)

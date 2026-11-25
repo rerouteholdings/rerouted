@@ -190,3 +190,59 @@ func TestCommunityReplaceGroup(t *testing.T) {
 		t.Fatalf("a commit to the new group: %v", err)
 	}
 }
+
+// A re-creating that failed partway (SPEC §16.5): its device takes back the new groups, newest
+// first, and the group they replaced is current again. Not once someone else is registered or
+// a commit is in, and not a group that's replaced itself.
+func TestCommunityWithdrawReplacement(t *testing.T) {
+	cs := newCommunityStore(t)
+	ctx := context.Background()
+	old := []byte("members-group-0123456789abcdefgh")
+	a := store.CGroup{Name: "c.test", Group: []byte("members-group-aaa-456789abcdefgh"), Key: []byte("ka")}
+	b := store.CGroup{Name: "c.test", Group: []byte("members-group-bbb-456789abcdefgh"), Key: []byte("kb")}
+	dev := []byte("kat-device")
+	for _, step := range []struct {
+		g    store.CGroup
+		from []byte
+	}{{a, old}, {b, a.Group}} {
+		if err := cs.ReplaceGroup(ctx, step.g, step.from); err != nil {
+			t.Fatal(err)
+		}
+		if err := cs.Register(ctx, "c.test", step.g.Group, "tr:kat", dev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ok, err := cs.WithdrawReplacement(ctx, a.Group, "tr:kat", dev); ok || err != nil {
+		t.Fatalf("a group that's replaced itself: %v %v", ok, err)
+	}
+	if ok, err := cs.WithdrawReplacement(ctx, b.Group, "tr:ravi", []byte("ravi-device")); ok || err != nil {
+		t.Fatalf("someone else registered: %v %v", ok, err)
+	}
+	for _, g := range [][]byte{b.Group, a.Group} {
+		if ok, err := cs.WithdrawReplacement(ctx, g, "tr:kat", dev); !ok || err != nil {
+			t.Fatalf("withdrawing %s: %v %v", g, ok, err)
+		}
+		if _, err := cs.Group(ctx, g); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("%s is still there: %v", g, err)
+		}
+	}
+	if cm, err := cs.Get(ctx, "c.test"); err != nil || !bytes.Equal(cm.Group, old) {
+		t.Fatalf("the members group after: %v %+v", err, cm)
+	}
+	if og, err := cs.Group(ctx, old); err != nil || og.Replaced != nil {
+		t.Fatalf("the old group: %v %+v", err, og)
+	}
+	if ok, err := cs.WithdrawReplacement(ctx, old, "tr:kat", dev); ok || err != nil {
+		t.Fatalf("a group that replaces nothing: %v %v", ok, err)
+	}
+	// Re-created again, with a commit in: it stands.
+	if err := cs.ReplaceGroup(ctx, a, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := cs.Accept(ctx, store.CAccept{Group: a.Group, Epoch: 0, Key: []byte("k2"), Commit: store.CCommit{Epoch: 0, Data: []byte("c"), Receipt: []byte("r"), Request: []byte("q"), TS: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := cs.WithdrawReplacement(ctx, a.Group, "tr:kat", dev); ok || err != nil {
+		t.Fatalf("a group with a commit: %v %v", ok, err)
+	}
+}

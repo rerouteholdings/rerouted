@@ -786,6 +786,52 @@ func (c communities) Unregister(ctx context.Context, group []byte, id string, de
 	return err
 }
 
+func (c communities) WithdrawReplacement(ctx context.Context, group []byte, id string, dev []byte) (bool, error) {
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var old []byte
+	var name string
+	switch err := tx.QueryRowContext(ctx, "SELECT grp, name FROM cm_replaced WHERE new_grp = ?", group).Scan(&old, &name); {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	if by, err := replacedBy(ctx, tx, group); err != nil || by != nil {
+		return false, err
+	}
+	var epoch, commits, others int
+	if err := tx.QueryRowContext(ctx, "SELECT epoch FROM cm_groups WHERE grp = ?", group).Scan(&epoch); err != nil {
+		return false, notFound(err)
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM cm_commits WHERE grp = ?", group).Scan(&commits); err != nil {
+		return false, err
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM cm_regs WHERE grp = ? AND NOT (id = ? AND device = ?)", group, id, dev).Scan(&others); err != nil {
+		return false, err
+	}
+	if epoch != 0 || commits != 0 || others != 0 {
+		return false, nil
+	}
+	for _, q := range []string{
+		"DELETE FROM cm_replaced WHERE new_grp = ?",
+		"DELETE FROM cm_regs WHERE grp = ?",
+		"DELETE FROM cm_tree_uses WHERE grp = ?",
+		"DELETE FROM cm_groups WHERE grp = ?",
+	} {
+		if _, err := tx.ExecContext(ctx, q, group); err != nil {
+			return false, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE cm_communities SET grp = ? WHERE name = ? AND grp = ?", old, name, group); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
 func (c communities) UnregisterIdentity(ctx context.Context, group []byte, id string) error {
 	_, err := c.db.ExecContext(ctx, "DELETE FROM cm_regs WHERE grp = ? AND id = ?", group, id)
 	return err

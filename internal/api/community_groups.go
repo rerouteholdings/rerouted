@@ -492,7 +492,14 @@ func (c *community) groupRegister(allow bool) func(http.ResponseWriter, *http.Re
 			}
 			err = c.st.Register(ctx, c.name, req.Group, sess.id, sess.dev)
 		} else {
-			err = c.st.Unregister(ctx, req.Group, sess.id, sess.dev)
+			// A re-created group no one joined, given up by the device that made it (a
+			// re-creating that failed partway): the group it replaced is current again.
+			var withdrawn bool
+			if withdrawn, err = c.st.WithdrawReplacement(ctx, req.Group, sess.id, sess.dev); withdrawn {
+				c.hs.log.Info("community re-created group withdrawn", "name", c.name, "id", sess.id)
+			} else if err == nil {
+				err = c.st.Unregister(ctx, req.Group, sess.id, sess.dev)
+			}
 		}
 		if err != nil {
 			c.hs.unavailableRead(w, "changing a group registration", err)
