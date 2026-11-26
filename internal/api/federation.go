@@ -650,6 +650,15 @@ func (s *Server) s2sDeliver(w http.ResponseWriter, r *http.Request, from string,
 
 // ---- on-demand TLS (deployment helper, not protocol) ----
 
+// localAskClient asks the other instances in REROUTED_TLS_ASK_ALSO. Those are the
+// operator's own, usually on 127.0.0.1, so it isn't federation's client: that one refuses
+// internal addresses, which made every such question fail.
+var localAskClient = &http.Client{
+	Timeout:       5 * time.Second,
+	Transport:     &http.Transport{Proxy: nil},
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
 // tlsAsk answers a reverse proxy's on-demand TLS check: only this server's name
 // and real handles get certificates, so nobody can burn the CA's rate limits with
 // random subdomains. Caddy: on_demand_tls { ask http://127.0.0.1:PORT/v0/tls-ask }
@@ -667,7 +676,7 @@ func (s *Server) tlsAsk(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("local") == "" {
 		for _, base := range s.cfg.TLSAskAlso {
 			req, _ := http.NewRequestWithContext(r.Context(), http.MethodGet, base+"/v0/tls-ask?local=1&domain="+url.QueryEscape(domain), nil)
-			if resp, err := s.fed.HTTP.Do(req); err == nil {
+			if resp, err := localAskClient.Do(req); err == nil {
 				resp.Body.Close()
 				if resp.StatusCode == http.StatusOK {
 					w.WriteHeader(http.StatusOK)

@@ -163,6 +163,28 @@ func TestTLSAsk(t *testing.T) {
 	}
 }
 
+// An instance asks the others on the same host (REROUTED_TLS_ASK_ALSO), at loopback
+// addresses, even though federation refuses those: no dev peers here, as in production.
+func TestTLSAskAlso(t *testing.T) {
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	key, _ := serverkey.LoadOrCreate(t.TempDir())
+	other := httptest.NewServer(New(&config.Config{Name: "other.test", Handles: "other.test", Registration: "invite", RegistrationCode: testRegCode, TLSAskAllow: []string{"www.other.test"}}, key, quiet, newStore(t)).Handler())
+	t.Cleanup(other.Close)
+	key2, _ := serverkey.LoadOrCreate(t.TempDir())
+	ts := httptest.NewServer(New(&config.Config{Name: "chat.test", Handles: "chat.test", Registration: "invite", RegistrationCode: testRegCode, TLSAskAlso: []string{other.URL}}, key2, quiet, newStore(t)).Handler())
+	t.Cleanup(ts.Close)
+	for domain, want := range map[string]int{"other.test": 200, "www.other.test": 200, "random.other.test": 404} {
+		resp, err := http.Get(ts.URL + "/v0/tls-ask?domain=" + domain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("%s: %d, want %d", domain, resp.StatusCode, want)
+		}
+	}
+}
+
 // Browsers may call the client API from any origin (bearer tokens, no cookies), but not S2S.
 func TestCORS(t *testing.T) {
 	ts := testServer(t)
